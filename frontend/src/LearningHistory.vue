@@ -62,7 +62,7 @@ onBeforeUnmount(() => { ++loadVersion })
 
 <template>
   <div class="practice-panel">
-    <div class="practice-toolbar"><button v-if="selectedId" class="secondary-button" @click="back">返回学习记录</button><span v-else class="practice-message">每一次正式提交都会保留</span><button class="secondary-button" :disabled="loading" @click="load()">重新加载</button></div>
+    <div class="practice-toolbar compact-toolbar"><button v-if="selectedId" class="secondary-button" @click="back">返回学习记录</button><span v-else class="practice-message">按日期查看正式作答</span><button class="secondary-button" :disabled="loading" @click="load()">重新加载</button></div>
     <form v-if="!selectedId" class="history-filters" @submit.prevent="load()"><label>练习类型<select v-model="source"><option value="all">全部练习</option><option value="daily">每日练习</option><option value="review">个人复习</option></select></label><label>开始日期<input v-model="start" type="date" /></label><label>结束日期<input v-model="end" type="date" /></label><button class="secondary-button" :disabled="loading">筛选</button></form>
     <p v-if="loading" class="practice-message" role="status">正在加载学习记录…</p>
     <template v-if="detail && !loading">
@@ -71,7 +71,7 @@ onBeforeUnmount(() => { ++loadVersion })
       <PracticeQuestion v-model="answer" :question="detail" historical />
     </template>
     <template v-else-if="!selectedId">
-      <p v-if="!loading && !error && !items.length" class="empty-review">这个范围内还没有学习记录。</p>
+      <p v-if="!loading && !error && !items.length" class="empty-review">当前领域和筛选范围内没有正式作答。可调整类型或日期，也可以先完成每日练习。</p>
       <ul class="record-list"><li v-for="item in items" :key="item.id"><div class="question-meta"><span>{{ item.date }} · {{ item.source === 'daily' ? '每日练习' : '个人复习' }} · {{ item.track_name }}</span><span>{{ item.correct ? '回答正确' : '回答错误' }}</span></div><h2>{{ item.stem }}</h2><p>当次安排复习：{{ item.review_due_date }}</p><button class="secondary-button" @click="open(item.id)">查看答案与解析</button></li></ul>
       <button v-if="cursor" class="secondary-button" :disabled="loading" @click="load(true)">加载更多记录</button>
     </template>

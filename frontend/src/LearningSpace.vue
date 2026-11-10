@@ -35,12 +35,12 @@ const checkedAt = ref('尚未检查')
 const serviceDetails = ref<HTMLDetailsElement | null>(null)
 const submittingAnswer = ref(false)
 const sections = computed(() => [
-  { id: 'practice', name: '每日练习', intro: '从感兴趣的领域开始，专注于今天的学习。', icon: 'M5 4h10l4 4v12H5z M14 4v5h5 M9 13h6 M9 17h4' },
-  { id: 'review', name: '个人复习', intro: '留一点时间，回顾已经学过的知识。', icon: 'M5 8a8 8 0 1 1-1 7 M5 3v5h5 M12 8v5l3 2' },
-  { id: 'history', name: '学习记录', intro: '在这里回看每一次练习与复习。', icon: 'M5 4h14v16H5z M9 8h6 M9 12h6 M9 16h4' },
-  { id: 'summary', name: '学习汇总', intro: '看见学习的节奏，也看清每个数字的依据。', icon: 'M4 20h16 M7 16v-5 M12 16V5 M17 16V8' },
-  { id: 'export', name: '数据导出', intro: '按日期保存自己的学习记录，下载前自动核对。', icon: 'M12 3v12 M7 10l5 5 5-5 M5 16v5h14v-5' },
-  ...(account.value?.is_admin ? [{ id: 'admin', name: '题库管理', intro: '整理题目，审核内容，发布新的版本。', icon: 'M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h4' }] : []),
+  { id: 'practice', name: '每日练习', icon: 'M5 4h10l4 4v12H5z M14 4v5h5 M9 13h6 M9 17h4' },
+  { id: 'review', name: '个人复习', icon: 'M5 8a8 8 0 1 1-1 7 M5 3v5h5 M12 8v5l3 2' },
+  { id: 'history', name: '学习记录', icon: 'M5 4h14v16H5z M9 8h6 M9 12h6 M9 16h4' },
+  { id: 'summary', name: '学习汇总', icon: 'M4 20h16 M7 16v-5 M12 16V5 M17 16V8' },
+  { id: 'export', name: '数据导出', icon: 'M12 3v12 M7 10l5 5 5-5 M5 16v5h14v-5' },
+  ...(account.value?.is_admin ? [{ id: 'admin', name: '题库管理', icon: 'M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h4' }] : []),
 ])
 const savedView = initialView.get('view')
 const activeSection = ref(sections.value.some(section => section.id === savedView) ? savedView! : 'practice')
@@ -100,7 +100,7 @@ onMounted(checkConnection)
     <aside class="app-sidebar">
       <a class="brand" href="/" aria-label="知识练习首页">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h5a4 4 0 0 1 3 2 4 4 0 0 1 3-2h5v14h-5a4 4 0 0 0-3 1 4 4 0 0 0-3-1H4z M12 7v13" /></svg></span>
-        <span>知识练习<small>学习与复习空间</small></span>
+        <span>知识练习</span>
       </a>
       <nav class="feature-nav" aria-label="功能导航">
         <p class="nav-label">学习</p>
@@ -117,9 +117,9 @@ onMounted(checkConnection)
     </aside>
 
     <main id="main-content" tabindex="-1">
-      <div class="topbar"><span>学习空间 <span class="breadcrumb-divider">/</span> {{ currentSection.name }}</span><a href="#service-status" @click.prevent="showServiceDetails"><span class="status-dot" :class="{ online: ready, pending: loading }" aria-hidden="true"></span>服务状态</a></div>
+      <div class="topbar"><a href="#service-status" @click.prevent="showServiceDetails"><span class="status-dot" :class="{ online: ready, pending: loading }" aria-hidden="true"></span>服务状态</a></div>
       <div class="page-content">
-        <header class="page-heading"><h1>{{ currentSection.name }}</h1><p class="intro">{{ currentSection.intro }}</p></header>
+        <header class="page-heading"><h1>{{ currentSection.name }}</h1></header>
 
         <section class="workspace" :aria-label="currentSection.name + '内容'" :aria-busy="loading">
           <div v-if="!['export', 'summary'].includes(activeSection)" class="domain-toolbar">
@@ -141,9 +141,8 @@ onMounted(checkConnection)
               <QuestionAdmin v-else-if="activeSection === 'admin' && account?.is_admin" :domain-code="selectedCode" @busy="submittingAnswer = $event" />
             </template>
             <div v-else class="empty-state connection-state">
-              <span class="state-symbol" aria-hidden="true">{{ loading ? '…' : ready ? '＋' : '!' }}</span>
               <h2>{{ loading ? '正在加载学习空间' : ready ? '还没有知识领域' : '暂时无法加载' }}</h2>
-              <p>{{ loading ? '请稍候，正在获取领域信息。' : ready ? '添加领域后，会在这里显示。' : message }}</p>
+              <p>{{ loading ? '正在读取可用领域。' : ready ? '当前没有可选领域，请联系管理员添加。' : message }}</p>
               <button v-if="!loading" class="secondary-button" @click="checkConnection">重新加载</button>
             </div>
           </div>
@@ -171,5 +170,10 @@ onMounted(checkConnection)
 .user-account small { display: block; color: var(--muted); font-size: 10px; margin-top: 4px; }
 .user-account button { border: 0; background: transparent; color: var(--accent); font-size: 11px; padding: 8px 0; }
 .user-account p { color: #89533a; font-size: 12px; line-height: 1.8; margin: 0; }
+@media (min-width: 481px) and (max-width: 700px) {
+  .user-account { display: grid; grid-template-columns: 32px minmax(0, 1fr); }
+  .user-account small { display: none; }
+  .user-account button { grid-column: 2; justify-self: start; }
+}
 @media (max-width: 480px) { .user-account { padding: 18px 4px 0; } .user-account small { display: none; } }
 </style>

@@ -87,16 +87,16 @@ onBeforeUnmount(() => { ++loadVersion })
 
 <template>
   <div class="practice-panel">
-    <div class="practice-toolbar"><button v-if="selectedId" class="secondary-button" :disabled="submitting" @click="back">返回到期列表</button><span v-else class="practice-message">按最早到期排序 · 每题每天一次</span><button class="secondary-button" :disabled="loading || submitting" @click="load">重新加载</button></div>
+    <div class="practice-toolbar compact-toolbar"><button v-if="selectedId" class="secondary-button" :disabled="submitting" @click="back">返回到期列表</button><span v-else class="practice-message">按到期时间排序 · 同题每天可正式复习一次</span><button class="secondary-button" :disabled="loading || submitting" @click="load">重新加载</button></div>
     <p v-if="loading" class="practice-message" role="status">正在加载复习安排…</p>
     <template v-else-if="detail">
       <div class="question-meta"><span>{{ detail.date }} · 个人复习</span><span>{{ detail.result ? '今日已完成' : detail.can_submit ? '待复习' : '尚未到期' }}</span></div>
-      <p v-if="!detail.can_submit" class="practice-message">当前计划：{{ detail.due_date }} 再来复习。{{ detail.result ? '当天可以回看本次解析。' : '' }}</p>
+      <p v-if="!detail.can_submit" class="practice-message">{{ detail.result ? '今天已完成这道复习题，可回看本次答案与解析。' : `当前计划 ${detail.due_date} 复习，届时可提交答案。` }}</p>
       <PracticeQuestion v-model="answer" :question="detail" :busy="submitting" :pending="!!pendingAnswer" :can-submit="detail.can_submit" @submit="submit" />
     </template>
     <template v-else-if="queue">
-      <p class="practice-message">{{ queue.date }} · 共 {{ queue.total }} 道到期题目</p>
-      <p v-if="!queue.total" class="empty-review">今天没有到期复习。可以先完成每日练习，或在学习记录中回看解析。</p>
+      <p class="practice-message">{{ queue.date }} · {{ queue.total }} 道待复习题目</p>
+      <p v-if="!queue.total" class="empty-review">当前领域没有到期复习题目。可以切换领域查看，或到每日练习完成今天的题目。</p>
       <ul class="record-list"><li v-for="item in queue.items" :key="item.question_id"><div class="question-meta"><span>{{ item.track_name }} · {{ item.due_date }} 到期</span><span>{{ item.overdue_days ? `已逾期 ${item.overdue_days} 天` : '今日到期' }}</span></div><h2>{{ item.stem }}</h2><p>{{ item.reason }}</p><button class="secondary-button" @click="open(item.question_id)">开始复习</button></li></ul>
       <div v-if="queue.total > 20" class="practice-toolbar"><button class="secondary-button" :disabled="!offset" @click="page(-20)">上一页</button><span>{{ offset + 1 }}–{{ Math.min(offset + 20, queue.total) }}</span><button class="secondary-button" :disabled="offset + 20 >= queue.total" @click="page(20)">下一页</button></div>
     </template>

@@ -89,15 +89,15 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion })
 
 <template>
   <div class="practice-panel">
-    <div class="practice-toolbar">
+    <div class="practice-toolbar compact-toolbar">
       <label for="practice-track">学习方向<select id="practice-track" v-model="trackId" :disabled="loading || submitting || !tracks.length" @change="loadDaily()"><option v-for="track in tracks" :key="track.id" :value="track.id">{{ track.name }}</option></select></label>
       <button class="secondary-button" :disabled="loading || submitting" @click="loadDaily(!tracks.length)">重新加载</button>
     </div>
     <p v-if="loading" class="practice-message" role="status">正在获取今日题目…</p>
-    <p v-else-if="!tracks.length" class="practice-message">该领域尚未配置学习方向。</p>
-    <p v-else-if="daily && !daily.assignment" class="practice-message">今天还没有可用的已发布题目，请稍后再来。</p>
+    <p v-else-if="!error && !tracks.length" class="empty-review">该领域尚未配置学习方向，因此无法领取每日题。可切换上方知识领域。</p>
+    <p v-else-if="daily && !daily.assignment" class="empty-review">这个方向今天没有可用的已发布题目。可切换学习方向，或稍后重新加载。</p>
     <form v-else-if="daily?.assignment" class="question-form" @submit.prevent="submitAnswer">
-      <div class="question-meta"><span>{{ daily.date }} · 每日一题</span><span>{{ daily.assignment.result ? '已完成' : '单选题' }}</span></div>
+      <div class="question-meta"><span>{{ daily.date }} · 单选题</span><span v-if="daily.assignment.result">今天已完成</span></div>
       <fieldset :disabled="submitting || !!pendingAnswer || !!daily.assignment.result">
         <legend>{{ daily.assignment.stem }}</legend>
         <label v-for="option in daily.assignment.options" :key="option.id" class="answer-option" :class="{ chosen: answer === option.id, correct: daily.assignment.result?.correct_answer === option.id, incorrect: daily.assignment.result && answer === option.id && daily.assignment.result.correct_answer !== option.id }">
@@ -107,12 +107,12 @@ onBeforeUnmount(() => { disposed = true; ++loadVersion })
         </label>
       </fieldset>
       <p class="question-source">{{ daily.assignment.source }}</p>
-      <div v-if="!daily.assignment.result" class="submit-row"><button class="primary-button" type="submit" :disabled="!answer || submitting">{{ submitting ? '正在提交…' : pendingAnswer ? '重试原提交' : '提交答案' }}</button><span>提交后显示解析，当天结果会保留。</span></div>
+      <div v-if="!daily.assignment.result" class="submit-row"><button class="primary-button" type="submit" :disabled="!answer || submitting">{{ submitting ? '正在提交…' : pendingAnswer ? '重试原提交' : '提交答案' }}</button><span>{{ submitting ? '正在保存本次作答，请勿离开页面。' : pendingAnswer ? '上次结果尚未确认，将用原答案重试。' : '提交后查看答案与解析。' }}</span></div>
       <section v-else class="answer-result" aria-label="答题结果" aria-live="polite">
         <h3>{{ daily.assignment.result.score === 100 ? '回答正确' : '这道题答错了' }}</h3>
         <p>你的答案：{{ daily.assignment.result.answer }}　正确答案：{{ daily.assignment.result.correct_answer }}</p>
         <h4>解析</h4><p>{{ daily.assignment.result.explanation }}</p>
-        <div class="review-summary"><span>已计入 {{ daily.assignment.result.check_in_date }} 打卡</span><span>下次复习：{{ daily.assignment.result.review_due_date }}</span><small>{{ daily.assignment.result.review_reason }}。这是初始规则，后续通过实验评估。</small></div>
+        <div class="review-summary"><span>已计入 {{ daily.assignment.result.check_in_date }} 打卡</span><span>下次复习：{{ daily.assignment.result.review_due_date }}</span><small>{{ daily.assignment.result.review_reason }}</small></div>
       </section>
     </form>
     <p v-if="error" class="practice-error" role="alert">{{ error }}<span v-if="pendingAnswer"> 如提交结果不确定，可重试原提交，或重新加载以恢复已保存的结果。</span></p>

@@ -46,14 +46,11 @@ async function authenticate() {
     </header>
     <main class="auth-content">
       <div class="auth-intro" aria-hidden="true">
-        <span class="intro-label">每天一点，慢慢积累</span>
-        <h2>给学习<br />留一段安静的时间。</h2>
-        <p>从今天的一道题开始，<br />把学过的知识，慢慢变成自己的。</p>
-        <div class="intro-line"></div>
-        <span class="intro-note">练习 · 回顾 · 进步</span>
+        <h2>每天一道题，<br />按时复习所学内容。</h2>
+        <p>选择知识领域与学习方向，提交每日练习；<br />在到期时复习，并随时查看自己的学习记录。</p>
       </div>
       <section class="auth-card" :aria-label="mode === 'login' ? '登录' : '注册'">
-        <div class="auth-heading"><p class="card-eyebrow">{{ mode === 'login' ? '继续你的学习' : '开启新的积累' }}</p><h1>{{ mode === 'login' ? '欢迎回来' : '创建账号' }}</h1><p>{{ mode === 'login' ? '登录后，接着完成今天的练习。' : '保存每一次练习，留住每一点进步。' }}</p></div>
+        <div class="auth-heading"><h1>{{ mode === 'login' ? '登录' : '创建账号' }}</h1><p>{{ mode === 'login' ? '登录后查看每日题、到期复习与学习记录。' : '创建账号后即可选择领域并开始每日练习。' }}</p></div>
         <p v-if="sessionNotice" class="auth-notice" role="status">{{ sessionNotice }}</p>
         <form :key="mode" class="auth-form" :aria-busy="busy" @submit.prevent="authenticate">
           <label for="auth-username">用户名</label>
@@ -79,15 +76,12 @@ async function authenticate() {
 <style scoped>
 .auth-page { min-height: 100dvh; display: flex; flex-direction: column; max-width: 1320px; margin: auto; padding: 38px 56px 24px; }
 .auth-brand { padding: 0; }
-.auth-content { flex: 1; display: grid; grid-template-columns: 1fr 440px; align-items: center; gap: 80px; width: 100%; max-width: 1000px; margin: 48px auto; }
-.intro-label, .intro-note { color: var(--muted); font-size: 12px; letter-spacing: .14em; }
-.auth-intro h2 { font-size: clamp(28px, 3.2vw, 40px); line-height: 1.65; letter-spacing: .04em; font-weight: 500; margin: 23px 0; }
+.auth-content { flex: 1; display: grid; grid-template-columns: 1fr 420px; align-items: center; gap: 72px; width: 100%; max-width: 1000px; margin: 40px auto; }
+.auth-intro h2 { font-size: clamp(27px, 3vw, 36px); line-height: 1.5; font-weight: 550; margin: 0 0 20px; }
 .auth-intro p { color: var(--muted); font-size: 14px; line-height: 2; }
-.intro-line { width: 44px; height: 1px; background: #b5c2b0; margin: 34px 0 22px; }
-.auth-card { padding: 38px 40px 28px; border: 1px solid #e7ece2; border-radius: 26px; background: #fefefd; box-shadow: 0 12px 48px #41533b05; }
+.auth-card { padding: 34px 38px 28px; border: 1px solid var(--line); border-radius: 16px; background: #fefefd; }
 .auth-heading h1 { font-size: 27px; }
 .auth-heading p { color: var(--muted); font-size: 13px; line-height: 1.8; margin: 12px 0 0; }
-.auth-heading .card-eyebrow { font-size: 11px; letter-spacing: .12em; margin: 0 0 14px; }
 .auth-form { display: flex; flex-direction: column; margin-top: 24px; }
 .auth-form label { font-size: 13px; margin: 18px 0 10px; }
 .auth-form label:first-child { margin-top: 0; }

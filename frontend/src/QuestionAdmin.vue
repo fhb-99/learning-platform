@@ -135,7 +135,7 @@ async function discard() {
 
 <template>
   <div class="practice-panel admin-panel">
-    <p class="practice-message">保存草稿后再审核发布。已发布内容只能通过新版本修订，题目所属方向与标识创建后固定。</p>
+    <p class="admin-flow" aria-label="题库工作流程"><strong :class="{ current: !editing }">1 题目列表</strong><span>→</span><strong :class="{ current: editing }">2 草稿编辑</strong><span>→</span><strong>3 审核发布</strong><span>→</span><strong>4 版本回看</strong></p>
     <div class="practice-toolbar">
       <label>学习方向<select v-model="trackId" :disabled="loading || writing || dirty" @change="loadList(true)"><option v-for="track in tracks" :key="track.id" :value="track.id">{{ track.name }}</option></select></label>
       <button v-if="!editing" class="primary-button" :disabled="loading || !trackId" @click="newQuestion">新建题目</button>
@@ -145,6 +145,7 @@ async function discard() {
     <p v-if="notice" class="practice-message" role="status">{{ notice }}</p>
     <p v-if="loading" role="status">正在加载…</p>
     <template v-if="editing">
+      <p class="practice-message">先保存草稿，再核对并发布；已发布内容通过新版本修订。题目标识与学习方向创建后固定。</p>
       <form @submit.prevent="save" @input="changed" @change="changed">
         <fieldset :disabled="writing || loading">
           <label>题目标识<input v-model="code" :disabled="!creating" maxlength="64" pattern="[a-z0-9][a-z0-9_-]{2,63}" required placeholder="如 computer-network-001" /></label>
@@ -164,12 +165,13 @@ async function discard() {
         <p v-if="detail?.draft.published_version_id" class="practice-message">当前内容已有发布版；修改并保存后可发布下一版。</p>
       </div>
       <h2>已发布版本（只读）</h2>
-      <p v-if="!versions.length" class="practice-message">暂无发布版本。</p>
+      <p v-if="!versions.length" class="practice-message">这道题尚未发布。保存完整草稿并审核发布后，版本会显示在这里。</p>
       <details v-for="version in versions" :key="version.id" class="version-card"><summary>v{{ version.version }} · {{ new Date(version.published_at + 'Z').toLocaleString('zh-CN') }} · {{ version.published_by === null ? '历史样题导入' : '管理员 #' + version.published_by }}</summary><h3>{{ version.stem }}</h3><p v-for="option in version.options" :key="option.id">{{ option.id }}. {{ option.text }}</p><p>正确答案：{{ version.correct_answer }}</p><p>解析：{{ version.explanation }}</p><p>来源：{{ version.source }}</p></details>
       <button v-if="nextVersion" class="secondary-button" :disabled="loading || writing" @click="moreVersions">更早版本</button>
     </template>
     <template v-else-if="!loading">
       <p class="practice-message">共 {{ total }} 道题目</p>
+      <p v-if="!total && !error" class="empty-review">这个方向尚无题目。可新建草稿，核对内容后发布第一个版本。</p>
       <ul class="record-list"><li v-for="row in rows" :key="row.id"><h2>{{ row.stem || '尚未填写题干' }}</h2><p>{{ row.code }} · {{ row.latest_version ? '已发布 v' + row.latest_version : '未发布' }}{{ row.has_draft ? ' · 有待发布草稿' : '' }}</p><button class="secondary-button" @click="openQuestion(row.id)">编辑与版本</button></li></ul>
       <div class="submit-row"><button class="secondary-button" :disabled="offset === 0" @click="offset -= 20; loadList()">上一页</button><button class="secondary-button" :disabled="offset + 20 >= total" @click="offset += 20; loadList()">下一页</button><button class="secondary-button" @click="loadList()">刷新列表</button></div>
     </template>
@@ -187,4 +189,7 @@ async function discard() {
 .publication .submit-row { margin-top: 18px; }
 .version-card { border-top: 1px solid #e2e8de; padding: 18px 0; }
 .version-card summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+.admin-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 0 0 18px; color: var(--muted); font-size: 12px; }
+.admin-flow strong { font-weight: 500; }
+.admin-flow .current { color: var(--accent); font-weight: 700; }
 </style>

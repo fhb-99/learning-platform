@@ -17,7 +17,7 @@ defineEmits<{ submit: [] }>()
       </label>
     </fieldset>
     <p class="question-source">{{ question.source }}</p>
-    <div v-if="canSubmit && !question.result" class="submit-row"><button class="primary-button" :disabled="!answer || busy">{{ busy ? '正在提交…' : pending ? '重试原提交' : '提交复习答案' }}</button><span>每题每天正式复习一次，提交后可查看解析。</span></div>
+    <div v-if="canSubmit && !question.result" class="submit-row"><button class="primary-button" :disabled="!answer || busy">{{ busy ? '正在提交…' : pending ? '重试原提交' : '提交复习答案' }}</button><span>{{ busy ? '正在保存本次复习，请勿离开页面。' : pending ? '上次结果尚未确认，将用原答案重试。' : '提交后查看答案与解析。' }}</span></div>
     <section v-if="question.result" class="answer-result" aria-label="答题结果" aria-live="polite">
       <h3>{{ question.result.score === 100 ? '回答正确' : '这道题答错了' }}</h3>
       <p>你的答案：{{ question.result.answer }}　正确答案：{{ question.result.correct_answer }}</p>
