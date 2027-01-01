@@ -1,0 +1,70 @@
+cmake_minimum_required(VERSION 3.16)
+project(HT_B001 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin")
+file(WRITE "${CMAKE_BINARY_DIR}/toolchain.txt"
+     "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}, C++17, CMake ${CMAKE_VERSION}")
+
+set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures/frame_storage_bug")
+set(previous "${CMAKE_CURRENT_SOURCE_DIR}/../ht_f001")
+set(api "${CMAKE_CURRENT_BINARY_DIR}/test_api")
+
+function(add_cache name headers source)
+    add_library(cache_${name} STATIC "${source}")
+    target_include_directories(cache_${name} PUBLIC "${headers}" "${fixture}/include")
+endfunction()
+
+add_cache(faulty "${fixture}/include" "${fixture}/src/FrameCache.cpp")
+add_cache(reference "${previous}/reference" "${previous}/reference/FrameCache.cpp")
+add_cache(fixed fixed fixed/FrameCache.cpp)
+foreach(name IN ITEMS broken_clear sample_only)
+    add_cache(${name} "${fixture}/include" variants/FrameCache.cpp)
+    string(TOUPPER "${name}" flag)
+    target_compile_definitions(cache_${name} PRIVATE ${flag})
+endforeach()
+
+# 消费端只依赖 Frame，漏收对照与修复版共用缓存。
+add_library(recorder OBJECT "${fixture}/src/VideoRecorder.cpp")
+add_library(drop OBJECT "${previous}/variants/VideoRecorder.cpp")
+target_include_directories(recorder PRIVATE "${fixture}/include")
+target_include_directories(drop PRIVATE "${fixture}/include")
+target_compile_definitions(drop PRIVATE DROP_DELIVERY)
+
+function(add_programs name cache receiver)
+    add_executable(ht_b001_${name} "${fixture}/src/main.cpp" $<TARGET_OBJECTS:${receiver}>)
+    target_link_libraries(ht_b001_${name} PRIVATE cache_${cache})
+    add_executable(legacy_${name} "${fixture}/tests/legacy_example.cpp")
+    target_link_libraries(legacy_${name} PRIVATE cache_${cache})
+    add_executable(public_${name} "${fixture}/tests/public_tests.cpp")
+    target_link_libraries(public_${name} PRIVATE cache_${cache})
+endfunction()
+
+foreach(name IN ITEMS faulty reference fixed broken_clear sample_only)
+    add_programs(${name} ${name} recorder)
+endforeach()
+add_programs(drop_delivery fixed drop)
+
+# 测试源码只与公开接口同目录，编译它的对象库不继承任何候选的头文件路径。
+configure_file("${fixture}/include/Frame.h" "${api}/Frame.h" COPYONLY)
+configure_file("${fixture}/tests/LearnerTest.h" "${api}/LearnerTest.h" COPYONLY)
+configure_file("${fixture}/tests/learner_tests.cpp" "${api}/empty.cpp" COPYONLY)
+foreach(sample IN ITEMS single cross)
+    configure_file("tests/${sample}.cpp" "${api}/${sample}.cpp" COPYONLY)
+endforeach()
+
+function(add_learner sample version)
+    set(name b4_${sample}_${version})
+    add_library(case_${name} OBJECT "${api}/${sample}.cpp")
+    add_executable(${name} "${fixture}/tests/learner_driver.cpp" $<TARGET_OBJECTS:case_${name}>)
+    target_link_libraries(${name} PRIVATE cache_${version})
+endfunction()
+
+foreach(version IN ITEMS faulty reference fixed)
+    add_learner(single ${version})
+    add_learner(cross ${version})
+endforeach()
+add_learner(empty faulty)
