@@ -1,0 +1,9 @@
+3
+push 1 101 1000 1
+push 1 102 1040 0
+push 1 103 1080 0
+read 1
+push -2 201 2000 1
+push -2 202 2040 0
+read 1
+read -2

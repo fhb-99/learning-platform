@@ -1,3 +1,4 @@
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Literal
@@ -13,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.admin import router as admin_router
 from app.analytics import router as analytics_router
 from app.auth import router as auth_router
+from app.coding import models as coding_models  # noqa: F401
 from app.config import Settings
 from app.database import create_db_engine
 from app.exports import router as exports_router
@@ -20,7 +22,7 @@ from app.models import Domain
 from app.practice import router as practice_router
 from app.reviews import router as reviews_router
 
-SCHEMA_REVISION = "0004_question_publishing"
+SCHEMA_REVISION = "0005_coding_training"
 
 
 class Readiness(BaseModel):
@@ -58,6 +60,11 @@ def create_app(engine: Engine | None = None) -> FastAPI:
     app.include_router(admin_router)
     app.include_router(exports_router)
     app.include_router(analytics_router)
+    if os.getenv("LP_CODING_ENABLED") == "1":
+        from app.coding import api as coding_api
+
+        if coding_api.is_test_database(engine):
+            app.include_router(coding_api.router)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError):

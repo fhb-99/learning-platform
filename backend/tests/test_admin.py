@@ -314,9 +314,17 @@ def test_migration_preserves_existing_data_and_guards_downgrade(practice_env, mo
             assert session.scalar(select(func.count()).select_from(QuestionVersion)) == 12
             assert session.scalar(select(func.count()).select_from(Attempt)) == 1
         set_admin(engine, "learner_a", True)
-        new_question(client)
+        question_id = new_question(client)
         with pytest.raises(RuntimeError, match="已有题库管理数据"):
             command.downgrade(config, "0003_personal_review")
+        # 空的实战表可以先降级，题库数据应将后续降级挡在 0004。
+        with Session(engine) as session:
+            revision = session.scalar(text("SELECT version_num FROM alembic_version"))
+            assert revision == "0004_question_publishing"
+            assert session.scalar(select(User.is_admin)) is True
+            assert session.get(QuestionDraft, question_id).revision == 1
+        assert client.get("/api/ready").status_code == 503
+        command.upgrade(config, "head")
         assert client.get("/api/ready").status_code == 200
         with Session(engine) as session:
             assert session.scalar(select(func.count()).select_from(Question)) == 13

@@ -1,5 +1,6 @@
 from alembic import context
 
+from app.coding import models as coding_models  # noqa: F401
 from app.config import Settings
 from app.database import Base, create_db_engine
 from app.models import Domain  # noqa: F401

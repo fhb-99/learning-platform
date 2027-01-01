@@ -1,0 +1,6 @@
+# 试评清单按原始字节校验，Windows 检出也保留 LF。
+*.h text eol=lf
+*.cpp text eol=lf
+*.json text eol=lf
+*.txt text eol=lf
+*.cmake text eol=lf
