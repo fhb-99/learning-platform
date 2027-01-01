@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { account, api, errorMessage, sessionNotice, type Account } from './session'
+import { account, api, errorMessage, notifySessionChanged, sessionNotice, type Account } from './session'
 
 const mode = ref<'login' | 'register'>('login')
 const username = ref('')
@@ -33,6 +33,7 @@ async function authenticate() {
     confirmation.value = ''
     sessionNotice.value = ''
     account.value = user
+    notifySessionChanged()
   } catch (cause) { error.value = errorMessage(cause) }
   finally { busy.value = false }
 }

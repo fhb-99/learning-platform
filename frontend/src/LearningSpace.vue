@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import DailyPractice from './DailyPractice.vue'
 import ReviewPractice from './ReviewPractice.vue'
 import LearningHistory from './LearningHistory.vue'
 import LearningExport from './LearningExport.vue'
 import LearningSummary from './LearningSummary.vue'
 import QuestionAdmin from './QuestionAdmin.vue'
-import { account, api, errorMessage } from './session'
+import { account, api, clearSession, errorMessage, notifySessionChanged } from './session'
+
+const CodingSpace = defineAsyncComponent(() => import('./coding/CodingSpace.vue'))
 
 const loggingOut = ref(false)
 const logoutError = ref('')
@@ -17,7 +19,8 @@ async function logout() {
   logoutError.value = ''
   try {
     await api('/auth/logout', { method: 'POST' })
-    account.value = null
+    clearSession()
+    notifySessionChanged()
   } catch (cause) { logoutError.value = errorMessage(cause) }
   finally { loggingOut.value = false }
 }
@@ -28,6 +31,7 @@ const healthy = ref(false)
 const ready = ref(false)
 const domains = ref<Domain[]>([])
 const initialView = new URLSearchParams(location.hash.slice(1))
+const inStudio = ref(initialView.get('view') === 'coding' && initialView.has('assignment'))
 const selectedCode = ref(initialView.get('domain') ?? '')
 const selectedDomain = computed(() => domains.value.find(domain => domain.code === selectedCode.value))
 const message = ref('正在连接服务…')
@@ -36,6 +40,7 @@ const serviceDetails = ref<HTMLDetailsElement | null>(null)
 const submittingAnswer = ref(false)
 const sections = computed(() => [
   { id: 'practice', name: '每日练习', intro: '从感兴趣的领域开始，专注于今天的学习。', icon: 'M5 4h10l4 4v12H5z M14 4v5h5 M9 13h6 M9 17h4' },
+  { id: 'coding', name: '项目实战', intro: '在工程里阅读、修改和验证代码。', icon: 'M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16' },
   { id: 'review', name: '个人复习', intro: '留一点时间，回顾已经学过的知识。', icon: 'M5 8a8 8 0 1 1-1 7 M5 3v5h5 M12 8v5l3 2' },
   { id: 'history', name: '学习记录', intro: '在这里回看每一次练习与复习。', icon: 'M5 4h14v16H5z M9 8h6 M9 12h6 M9 16h4' },
   { id: 'summary', name: '学习汇总', intro: '看见学习的节奏，也看清每个数字的依据。', icon: 'M4 20h16 M7 16v-5 M12 16V5 M17 16V8' },
@@ -45,6 +50,7 @@ const sections = computed(() => [
 const savedView = initialView.get('view')
 const activeSection = ref(sections.value.some(section => section.id === savedView) ? savedView! : 'practice')
 watch([activeSection, selectedCode], () => {
+  if (activeSection.value === 'coding' && inStudio.value) return
   const params = new URLSearchParams({ view: activeSection.value, domain: selectedCode.value })
   history.replaceState(null, '', `#${params}`)
 })
@@ -96,8 +102,8 @@ onMounted(checkConnection)
 
 <template>
   <a class="skip-link" href="#main-content" @click.prevent="focusMain">跳转到主要内容</a>
-  <div class="app-shell">
-    <aside class="app-sidebar">
+  <div class="app-shell" :class="{ 'studio-shell': inStudio }">
+    <aside v-if="!inStudio" class="app-sidebar">
       <a class="brand" href="/" aria-label="知识练习首页">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h5a4 4 0 0 1 3 2 4 4 0 0 1 3-2h5v14h-5a4 4 0 0 0-3 1 4 4 0 0 0-3-1H4z M12 7v13" /></svg></span>
         <span>知识练习<small>学习与复习空间</small></span>
@@ -116,7 +122,10 @@ onMounted(checkConnection)
       <div class="user-account" v-if="account"><span class="account-avatar" aria-hidden="true">{{ account.username[0]?.toUpperCase() }}</span><div><strong>{{ account.username }}</strong><small>我的学习账号</small></div><button :disabled="submittingAnswer || loggingOut" @click="logout">{{ loggingOut ? '退出中…' : '退出登录' }}</button><p v-if="logoutError" role="alert">{{ logoutError }}</p></div>
     </aside>
 
-    <main id="main-content" tabindex="-1">
+    <main v-if="activeSection === 'coding'" id="main-content" tabindex="-1">
+      <CodingSpace :logout-error="logoutError" :logging-out="loggingOut" @studio="inStudio = $event" @logout="logout" />
+    </main>
+    <main v-else id="main-content" tabindex="-1">
       <div class="topbar"><span>学习空间 <span class="breadcrumb-divider">/</span> {{ currentSection.name }}</span><a href="#service-status" @click.prevent="showServiceDetails"><span class="status-dot" :class="{ online: ready, pending: loading }" aria-hidden="true"></span>服务状态</a></div>
       <div class="page-content">
         <header class="page-heading"><h1>{{ currentSection.name }}</h1><p class="intro">{{ currentSection.intro }}</p></header>
@@ -164,6 +173,7 @@ onMounted(checkConnection)
 </template>
 
 <style scoped>
+.app-shell.studio-shell { display: block; min-height: 0; }
 .user-account { margin-top: auto; padding: 24px 12px 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px; }
 .account-avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 11px; background: #e0e8db; color: var(--accent); }
 .user-account > div { min-width: 0; flex: 1; }
