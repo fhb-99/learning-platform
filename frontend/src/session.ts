@@ -39,6 +39,9 @@ export async function exportLearningData(start: string, end: string, includeAnsw
     method: 'POST',
     body: JSON.stringify({ start_date: start, end_date: end, include_answers: includeAnswers }),
   }, 60000)
+  if (!response.headers.get('Content-Type')?.includes('application/zip')) {
+    throw new ApiError('没有收到 ZIP 文件，请稍后重新下载。', 502)
+  }
   return response.blob()
 }
 
