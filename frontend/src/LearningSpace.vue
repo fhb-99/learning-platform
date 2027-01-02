@@ -1,18 +1,46 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import DailyPractice from './DailyPractice.vue'
 import ReviewPractice from './ReviewPractice.vue'
 import LearningHistory from './LearningHistory.vue'
 import LearningExport from './LearningExport.vue'
 import LearningSummary from './LearningSummary.vue'
 import QuestionAdmin from './QuestionAdmin.vue'
+import UiIcon from './UiIcon.vue'
 import { account, api, errorMessage } from './session'
 
+type Domain = { code: string; name: string }
+const sections = [
+  { id: 'practice', name: '每日练习', short: '练习', group: '学习' },
+  { id: 'review', name: '个人复习', short: '复习', group: '学习' },
+  { id: 'history', name: '学习记录', short: '记录', group: '学习数据' },
+  { id: 'summary', name: '学习汇总', group: '学习数据' },
+  { id: 'export', name: '数据导出', group: '学习数据' },
+  { id: 'admin', name: '题库管理', group: '管理' },
+] as const
+type View = typeof sections[number]['id']
+const available = computed(() => sections.filter(item => item.id !== 'admin' || account.value?.is_admin))
+const groups = computed(() => [...new Set(available.value.map(item => item.group))])
+const initial = new URLSearchParams(location.hash.slice(1))
+const view = ref<View>(available.value.find(item => item.id === initial.get('view'))?.id ?? 'practice')
+const title = computed(() => available.value.find(item => item.id === view.value)?.name)
+const menu = ref<HTMLDialogElement>()
+const main = ref<HTMLElement>()
+const busy = ref(false)
 const loggingOut = ref(false)
+const locked = computed(() => busy.value || loggingOut.value)
 const logoutError = ref('')
+const loading = ref(false)
+const healthy = ref(false)
+const ready = ref(false)
+const checkedAt = ref('')
+const connectionError = ref('')
+const domains = ref<Domain[]>([])
+const domain = ref(initial.get('domain') ?? '')
+const scoped = computed(() => !['export', 'summary'].includes(view.value))
 
 async function logout() {
-  if (submittingAnswer.value || loggingOut.value) return
+  if (locked.value) return
   loggingOut.value = true
   logoutError.value = ''
   try {
@@ -22,72 +50,67 @@ async function logout() {
   finally { loggingOut.value = false }
 }
 
-type Domain = { code: string; name: string }
-const loading = ref(false)
-const healthy = ref(false)
-const ready = ref(false)
-const domains = ref<Domain[]>([])
-const initialView = new URLSearchParams(location.hash.slice(1))
-const selectedCode = ref(initialView.get('domain') ?? '')
-const selectedDomain = computed(() => domains.value.find(domain => domain.code === selectedCode.value))
-const message = ref('正在连接服务…')
-const checkedAt = ref('尚未检查')
-const serviceDetails = ref<HTMLDetailsElement | null>(null)
-const submittingAnswer = ref(false)
-const sections = computed(() => [
-  { id: 'practice', name: '每日练习', icon: 'M5 4h10l4 4v12H5z M14 4v5h5 M9 13h6 M9 17h4' },
-  { id: 'review', name: '个人复习', icon: 'M5 8a8 8 0 1 1-1 7 M5 3v5h5 M12 8v5l3 2' },
-  { id: 'history', name: '学习记录', icon: 'M5 4h14v16H5z M9 8h6 M9 12h6 M9 16h4' },
-  { id: 'summary', name: '学习汇总', icon: 'M4 20h16 M7 16v-5 M12 16V5 M17 16V8' },
-  { id: 'export', name: '数据导出', icon: 'M12 3v12 M7 10l5 5 5-5 M5 16v5h14v-5' },
-  ...(account.value?.is_admin ? [{ id: 'admin', name: '题库管理', icon: 'M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h4' }] : []),
-])
-const savedView = initialView.get('view')
-const activeSection = ref(sections.value.some(section => section.id === savedView) ? savedView! : 'practice')
-watch([activeSection, selectedCode], () => {
-  const params = new URLSearchParams({ view: activeSection.value, domain: selectedCode.value })
-  history.replaceState(null, '', `#${params}`)
-})
-const currentSection = computed(() => sections.value.find(section => section.id === activeSection.value)!)
-
-function showServiceDetails() {
-  if (!serviceDetails.value) return
-  serviceDetails.value.open = true
-  serviceDetails.value.scrollIntoView({ block: 'nearest' })
+function openMenu(event: MouseEvent) {
+  // WebKit 触摸按钮时不会自动聚焦，先确定弹窗关闭后的返回位置。
+  const trigger = event.currentTarget as HTMLButtonElement
+  trigger.focus({ preventScroll: true })
+  menu.value?.showModal()
 }
 
-function focusMain() {
-  document.getElementById('main-content')?.focus()
+function navigate(target: View) {
+  if (locked.value) return
+  menu.value?.close()
+  if (view.value === target) return
+  view.value = target
+  nextTick(() => {
+    window.scrollTo(0, 0)
+    main.value?.focus({ preventScroll: true })
+  })
 }
+
+function saveLocation(reset = false) {
+  const params = reset ? new URLSearchParams() : new URLSearchParams(location.hash.slice(1))
+  params.set('view', view.value)
+  params.set('domain', domain.value)
+  history.replaceState(null, '', '#' + params)
+}
+
+watch([view, domain], () => {
+  saveLocation(true)
+}, { flush: 'sync' })
+watch(title, value => { document.title = value + ' · 知识练习' }, { immediate: true })
 
 async function checkConnection() {
-  if (loading.value) return
+  if (loading.value || locked.value) return
+  const user = account.value
   loading.value = true
-  healthy.value = false
-  ready.value = false
-  domains.value = []
-  message.value = '正在连接服务…'
+  healthy.value = ready.value = false
+  connectionError.value = ''
   try {
-    const health = await fetch('/api/health', { signal: AbortSignal.timeout(8000) })
+    const options = { signal: AbortSignal.timeout(8000) }
+    const health = await fetch('/api/health', options)
     healthy.value = health.ok && (await health.json()).status === 'ok'
-    if (!healthy.value) throw new Error('服务暂时不可用，请稍后重试。')
-    const readiness = await fetch('/api/ready', { signal: AbortSignal.timeout(8000) })
-    if (!readiness.ok) throw new Error('数据服务尚未就绪，请稍后重试。')
-    const response = await fetch('/api/v1/domains', { signal: AbortSignal.timeout(8000) })
-    if (!response.ok) throw new Error('暂时无法读取学习领域，请稍后重试。')
-    domains.value = await response.json() as Domain[]
-    // 刷新后保留当前领域；数据变化时回到第一个可用领域。
-    if (!domains.value.some(domain => domain.code === selectedCode.value)) {
-      selectedCode.value = domains.value[0]?.code ?? ''
+    if (!healthy.value) throw new Error('暂时无法连接业务服务。')
+    const readiness = await fetch('/api/ready', options)
+    ready.value = readiness.ok && (await readiness.json()).status === 'ok'
+    if (!ready.value) throw new Error('数据服务尚未就绪。')
+    const response = await fetch('/api/v1/domains', options)
+    if (!response.ok) throw new Error('暂时无法读取知识领域。')
+    const data: Domain[] = await response.json()
+    // 主动检查服务不卸载正在填写的表单，也不覆盖作答反馈。
+    if (locked.value || user !== account.value) return
+    const firstLoad = !domains.value.length
+    domains.value = data
+    if (!data.some(item => item.code === domain.value)) domain.value = data[0]?.code ?? ''
+    else if (firstLoad) {
+      saveLocation()
     }
-    ready.value = true
-    message.value = '服务连接正常，学习领域已更新。'
-  } catch (error) {
-    message.value = error instanceof Error && !['TypeError', 'TimeoutError'].includes(error.name)
-      ? error.message : '连接失败或超时，请稍后重试。'
+  } catch (cause) {
+    connectionError.value = cause instanceof Error && cause.name === 'Error'
+      ? cause.message : '连接失败或超时，请稍后重试。'
   } finally {
+    checkedAt.value = new Date().toLocaleString('zh-CN', { hour12: false })
     loading.value = false
-    checkedAt.value = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
   }
 }
 
@@ -95,85 +118,94 @@ onMounted(checkConnection)
 </script>
 
 <template>
-  <a class="skip-link" href="#main-content" @click.prevent="focusMain">跳转到主要内容</a>
+  <a class="skip-link" href="#main-content" @click.prevent="main?.focus()">跳转到主要内容</a>
   <div class="app-shell">
     <aside class="app-sidebar">
-      <a class="brand" href="/" aria-label="知识练习首页">
-        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h5a4 4 0 0 1 3 2 4 4 0 0 1 3-2h5v14h-5a4 4 0 0 0-3 1 4 4 0 0 0-3-1H4z M12 7v13" /></svg></span>
-        <span>知识练习</span>
-      </a>
+      <div class="brand"><UiIcon name="book" />知识练习</div>
       <nav class="feature-nav" aria-label="功能导航">
-        <p class="nav-label">学习</p>
-        <ul>
-          <li v-for="section in sections" :key="section.id">
-            <button :disabled="submittingAnswer" :class="{ active: activeSection === section.id }" :aria-current="activeSection === section.id ? 'page' : undefined" @click="activeSection = section.id">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="section.icon" /></svg>
-              <span>{{ section.name }}</span><span v-if="activeSection === section.id" class="nav-indicator" aria-hidden="true"></span>
-            </button>
-          </li>
-        </ul>
+        <div v-for="group in groups" :key="group">
+          <p class="nav-label">{{ group }}</p>
+          <button v-for="item in available.filter(entry => entry.group === group)" :key="item.id"
+            :aria-current="view === item.id ? 'page' : undefined" :disabled="locked" @click="navigate(item.id)">
+            <UiIcon :name="item.id" />{{ item.name }}
+          </button>
+        </div>
       </nav>
-      <div class="user-account" v-if="account"><span class="account-avatar" aria-hidden="true">{{ account.username[0]?.toUpperCase() }}</span><div><strong>{{ account.username }}</strong><small>我的学习账号</small></div><button :disabled="submittingAnswer || loggingOut" @click="logout">{{ loggingOut ? '退出中…' : '退出登录' }}</button><p v-if="logoutError" role="alert">{{ logoutError }}</p></div>
+      <button v-if="account" class="account-trigger" :aria-label="'账号菜单，' + account.username"
+        aria-haspopup="dialog" @click="openMenu">
+        <span class="avatar">{{ account.username[0]?.toUpperCase() }}</span>
+        <span class="account-name">{{ account.username }}</span><UiIcon name="more" />
+      </button>
     </aside>
 
-    <main id="main-content" tabindex="-1">
-      <div class="topbar"><a href="#service-status" @click.prevent="showServiceDetails"><span class="status-dot" :class="{ online: ready, pending: loading }" aria-hidden="true"></span>服务状态</a></div>
-      <div class="page-content">
-        <header class="page-heading"><h1>{{ currentSection.name }}</h1></header>
+    <main id="main-content" ref="main" tabindex="-1" class="page-content" :class="'view-' + view">
+      <header class="page-heading">
+        <h1>{{ title }}</h1>
+      </header>
 
-        <section class="workspace" :aria-label="currentSection.name + '内容'" :aria-busy="loading">
-          <div v-if="!['export', 'summary'].includes(activeSection)" class="domain-toolbar">
-            <span class="section-label">知识领域</span>
-            <div v-if="loading" class="toolbar-message">正在加载…</div>
-            <div v-else-if="!ready" class="toolbar-message">暂不可用</div>
-            <div v-else-if="!domains.length" class="toolbar-message">暂无领域</div>
-            <div v-else class="domain-list" aria-label="选择知识领域">
-              <button v-for="domain in domains" :key="domain.code" :class="{ selected: selectedCode === domain.code }" :aria-pressed="selectedCode === domain.code" :disabled="submittingAnswer" @click="selectedCode = domain.code">{{ domain.name }}</button>
-            </div>
-          </div>
-          <div class="content-pane">
-            <LearningExport v-if="ready && activeSection === 'export'" @busy="submittingAnswer = $event" />
-            <LearningSummary v-else-if="ready && activeSection === 'summary'" :domains="domains" />
-            <template v-else-if="ready && selectedDomain">
-              <DailyPractice v-if="activeSection === 'practice'" :domain-code="selectedCode" @busy="submittingAnswer = $event" />
-              <ReviewPractice v-else-if="activeSection === 'review'" :domain-code="selectedCode" @busy="submittingAnswer = $event" />
-              <LearningHistory v-else-if="activeSection === 'history'" :domain-code="selectedCode" />
-              <QuestionAdmin v-else-if="activeSection === 'admin' && account?.is_admin" :domain-code="selectedCode" @busy="submittingAnswer = $event" />
-            </template>
-            <div v-else class="empty-state connection-state">
-              <h2>{{ loading ? '正在加载学习空间' : ready ? '还没有知识领域' : '暂时无法加载' }}</h2>
-              <p>{{ loading ? '正在读取可用领域。' : ready ? '当前没有可选领域，请联系管理员添加。' : message }}</p>
-              <button v-if="!loading" class="secondary-button" @click="checkConnection">重新加载</button>
-            </div>
-          </div>
-        </section>
-
-        <details id="service-status" ref="serviceDetails" class="service-details">
-          <summary><span class="status-dot" :class="{ online: ready, pending: loading }" aria-hidden="true"></span><span>服务状态</span><span class="status-summary">{{ loading ? '检查中' : ready ? '连接正常' : '连接异常' }}</span><span class="disclosure-arrow" aria-hidden="true">⌄</span></summary>
-          <div class="service-content">
-            <div class="service-heading"><p role="status">{{ message }}</p><button class="secondary-button" :disabled="loading || submittingAnswer" @click="checkConnection">{{ loading ? '检查中…' : '重新检查' }}</button></div>
-            <dl class="service-list"><div><dt>前端页面</dt><dd>已加载</dd></div><div><dt>业务服务</dt><dd>{{ loading ? '检查中' : healthy ? '已连接' : '未连接' }}</dd></div><div><dt>数据服务</dt><dd>{{ loading ? '检查中' : ready ? '已就绪' : '未就绪' }}</dd></div></dl>
-            <p class="checked-at">最近检查 {{ checkedAt }}</p>
-          </div>
-        </details>
-        <footer class="page-footer">知识练习与复习系统<span v-if="account"> · 日期按 {{ account.timezone }} 计算</span></footer>
+      <div v-if="!domains.length && (loading || connectionError || scoped)" class="empty-state">
+        <p v-if="loading" role="status">正在加载学习空间…</p>
+        <p v-else-if="connectionError" class="error" role="alert">{{ connectionError }}</p>
+        <p v-else>暂无可用的知识领域。</p>
+        <button v-if="!loading" class="secondary-button" @click="checkConnection">重新加载</button>
       </div>
+      <template v-else>
+        <div v-if="scoped" class="context-bar">
+          <div class="scope">
+            <label class="scope-choice">
+              <span>{{ domains.find(item => item.code === domain)?.name }}</span><UiIcon name="down" />
+              <select v-model="domain" aria-label="知识领域" :disabled="locked">
+                <option v-for="item in domains" :key="item.code" :value="item.code">{{ item.name }}</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <DailyPractice v-if="view === 'practice'" :key="domain" :domain-code="domain"
+          @busy="busy = $event" @navigate="navigate" />
+        <ReviewPractice v-else-if="view === 'review'" :key="domain" :domain-code="domain"
+          @busy="busy = $event" @navigate="navigate" />
+        <LearningHistory v-else-if="view === 'history'" :key="domain" :domain-code="domain" @navigate="navigate" />
+        <LearningSummary v-else-if="view === 'summary'" :domains="domains" @navigate="navigate" />
+        <LearningExport v-else-if="view === 'export'" @busy="busy = $event" />
+        <QuestionAdmin v-else-if="view === 'admin' && account?.is_admin" :key="domain"
+          :domain-code="domain" @busy="busy = $event" />
+      </template>
     </main>
+
+    <nav class="mobile-nav" aria-label="学习导航">
+      <button v-for="item in sections.slice(0, 3)" :key="item.id" :disabled="locked"
+        :aria-current="view === item.id ? 'page' : undefined" @click="navigate(item.id)">
+        <UiIcon :name="item.id" />{{ 'short' in item && item.short }}
+      </button>
+      <button aria-haspopup="dialog" :class="{ active: !['practice','review','history'].includes(view) }" @click="openMenu">
+        <UiIcon name="more" />更多
+      </button>
+    </nav>
+
+    <dialog ref="menu" class="account-menu" aria-label="账号与更多功能" @click.self="menu?.close()">
+      <div class="menu-body">
+        <div class="menu-header"><strong>{{ account?.username }}</strong>
+          <button autofocus class="icon-button" aria-label="关闭菜单" @click="menu?.close()"><UiIcon name="close" /></button>
+        </div>
+        <p class="muted">学习时区 · {{ account?.timezone }}</p>
+        <nav class="more-links" aria-label="更多功能">
+          <button v-for="item in available.slice(3)" :key="item.id" :disabled="locked"
+            :aria-current="view === item.id ? 'page' : undefined" @click="navigate(item.id)">
+            <UiIcon :name="item.id" />{{ item.name }}
+          </button>
+        </nav>
+        <details class="service-details">
+          <summary>服务状态</summary>
+          <p role="status">{{ loading ? '正在检查…' : '上次检查 ' + checkedAt }}</p>
+          <template v-if="!loading">
+            <p>业务服务{{ healthy ? '已连接' : '未连接' }} · 数据服务{{ ready ? '已就绪' : '未就绪' }}</p>
+            <p v-if="connectionError" class="error">{{ connectionError }}</p>
+          </template>
+          <button class="text-button" :disabled="loading || locked" @click="checkConnection">重新检查</button>
+        </details>
+        <button class="logout" :disabled="locked" @click="logout">{{ loggingOut ? '正在退出…' : '退出登录' }}</button>
+        <p v-if="logoutError" class="error" role="alert">{{ logoutError }}</p>
+      </div>
+    </dialog>
   </div>
 </template>
-
-<style scoped>
-.user-account { margin-top: auto; padding: 24px 12px 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px; }
-.account-avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 11px; background: #e0e8db; color: var(--accent); }
-.user-account > div { min-width: 0; flex: 1; }
-.user-account strong { display: block; font-weight: 500; overflow-wrap: anywhere; }
-.user-account small { display: block; color: var(--muted); font-size: 10px; margin-top: 4px; }
-.user-account button { border: 0; background: transparent; color: var(--accent); font-size: 11px; padding: 8px 0; }
-.user-account p { color: #89533a; font-size: 12px; line-height: 1.8; margin: 0; }
-@media (min-width: 481px) and (max-width: 700px) {
-  .user-account { display: grid; grid-template-columns: 32px minmax(0, 1fr); }
-  .user-account small { display: none; }
-  .user-account button { grid-column: 2; justify-self: start; }
-}
-@media (max-width: 480px) { .user-account { padding: 18px 4px 0; } .user-account small { display: none; } }
-</style>
