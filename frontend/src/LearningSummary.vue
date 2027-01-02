@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { account, api, errorMessage } from './session'
+import { localToday, shiftDay } from './learningDates'
+import LearningTrend from './LearningTrend.vue'
+import UiIcon from './UiIcon.vue'
 
 type Metrics = {
   attempts: number; active_days: number; correct: number; daily_attempts: number
@@ -14,29 +17,36 @@ type Summary = {
   by_source: (Metrics & { source: string })[]
   by_domain: (Metrics & { domain_code: string })[]
   daily: (Metrics & { date: string })[]
+  verification: { parquet_mysql: string; summary_raw_records: string }
 }
 const props = defineProps<{ domains: { code: string; name: string }[] }>()
-const today = new Intl.DateTimeFormat('en-CA', {
-  timeZone: account.value?.timezone ?? 'Asia/Singapore', year: 'numeric', month: '2-digit', day: '2-digit',
-}).format(new Date())
-const start = ref(new Date(Date.parse(today) - 29 * 86400000).toISOString().slice(0, 10))
-const end = ref(today)
+const emit = defineEmits<{ navigate: [view: 'practice'] }>()
+const today = ref(localToday())
+const start = ref(shiftDay(today.value, -29))
+const end = ref(today.value)
+const range = ref(30)
 const report = ref<Summary | null>(null)
 const loading = ref(false)
 const error = ref('')
 let generation = 0
 const rangeError = computed(() => {
   const days = (Date.parse(end.value) - Date.parse(start.value)) / 86400000
-  return !Number.isFinite(days) || days < 0 || days >= 366 || end.value > today
-    ? '请选择不超过今天、长度为 1 至 366 天的日期范围。' : ''
+  if (!Number.isFinite(days)) return '请选择开始和结束日期。'
+  if (days < 0) return '开始日期不能晚于结束日期。'
+  if (days >= 366) return '最多查询 366 天，请缩短日期范围。'
+  return end.value > today.value ? '结束日期不能晚于今天。' : ''
 })
-const maxAttempts = computed(() => Math.max(1, ...report.value?.daily.map(day => day.attempts) ?? []))
 const snapshotTime = computed(() => report.value ? new Date(report.value.snapshot_at_utc).toLocaleString('zh-CN', { timeZone: report.value.timezone, hour12: false }) : '')
-const formatRate = (value: number | null) => value === null ? '暂无数据' : `${value}%`
+const rate = (value: number | null) => value === null ? '暂无数据' : value + '%'
 const domainName = (code: string) => props.domains.find(domain => domain.code === code)?.name ?? code
 
 async function load() {
-  if (loading.value || rangeError.value) return
+  today.value = localToday()
+  if (range.value) {
+    start.value = shiftDay(today.value, 1 - range.value)
+    end.value = today.value
+  }
+  if (rangeError.value) return
   const version = ++generation
   const requestAccount = account.value
   loading.value = true
@@ -44,75 +54,162 @@ async function load() {
   report.value = null
   const params = new URLSearchParams({ start_date: start.value, end_date: end.value })
   try {
-    const data = await api<Summary>(`/analytics/me?${params}`, {}, 60000)
-    // 离开页面或账号变化后，不展示旧请求返回的个人统计。
-    if (version === generation && account.value === requestAccount) report.value = data
-  } catch (cause) { if (version === generation) error.value = errorMessage(cause) }
-  finally { if (version === generation) loading.value = false }
+    const data = await api<Summary>('/analytics/me?' + params, {}, 60000)
+    if (version !== generation || account.value !== requestAccount) return
+    if (data.verification?.parquet_mysql !== 'passed' || data.verification.summary_raw_records !== 'passed') {
+      error.value = '无法确认统计与原始记录一致，请重新查询。'
+      return
+    }
+    report.value = data
+  } catch (cause) {
+    if (version === generation) error.value = errorMessage(cause)
+  } finally {
+    if (version === generation) loading.value = false
+  }
+}
+
+function selectRange(days: number) {
+  range.value = days
+  if (days) void load()
 }
 onMounted(load)
 onBeforeUnmount(() => { ++generation })
 </script>
 
 <template>
-  <div class="practice-panel summary-panel" :aria-busy="loading">
-    <form class="summary-filters" @submit.prevent="load">
+  <div class="summary-panel">
+    <div class="range-buttons" role="group" aria-label="汇总日期范围">
+      <button v-for="n in [7, 30, 90, 0]" :key="n" :aria-pressed="range === n" @click="selectRange(n)">
+        {{ n ? '近 ' + n + ' 天' : '自定义' }}
+      </button>
+      <button v-if="range" class="icon-button" aria-label="刷新汇总" title="刷新汇总" :disabled="loading" @click="load"><UiIcon name="refresh" /></button>
+    </div>
+    <form v-if="!range" class="summary-filters" @submit.prevent="load">
       <label>开始日期<input v-model="start" type="date" required :max="end || today" :disabled="loading" /></label>
       <label>结束日期<input v-model="end" type="date" required :min="start || undefined" :max="today" :disabled="loading" /></label>
-      <button class="primary-button" :disabled="loading || !!rangeError">{{ loading ? '正在核对统计…' : '查看汇总' }}</button>
+      <button class="primary-button" :disabled="loading || !!rangeError">查看汇总</button>
     </form>
-    <p v-if="rangeError" class="practice-error" role="alert">{{ rangeError }}</p>
-    <p v-if="loading" class="practice-message" role="status">正在核对所选范围内的学习记录，请稍候…</p>
-    <p v-if="error" class="practice-error" role="alert">{{ error }}</p>
+    <p v-if="!range && rangeError" class="error" role="alert">{{ rangeError }}</p>
+    <p v-if="loading" class="message" role="status">正在核对所选范围内的学习记录…</p>
+    <div v-else-if="error" class="empty-state">
+      <p class="error" role="alert">{{ error }}</p>
+      <button class="secondary-button" :disabled="!!rangeError" @click="load">重新查询</button>
+    </div>
     <template v-if="report">
-      <div class="report-caption"><span>{{ report.start_date }} — {{ report.end_date }} · {{ report.calendar_days }} 天 · 仅本人、所有领域</span><span class="verified">已核对原始记录</span></div>
-      <p v-if="report.summary.attempts" class="report-overview">所选期间有 <strong>{{ report.summary.active_days }}</strong> 个学习日，共完成 <strong>{{ report.summary.attempts }}</strong> 次正式作答，其中 <strong>{{ report.summary.correct }}</strong> 次正确。</p>
-      <p v-else class="report-overview">这段时间没有正式作答，因此正确率和已完成复习按期率暂无数据。可以调整日期范围，或先完成每日练习。</p>
-      <dl class="metric-list">
-        <div><dt>学习频率</dt><dd><strong>{{ formatRate(report.summary.learning_frequency) }}</strong><span>{{ report.summary.active_days }} 个学习日 / {{ report.calendar_days }} 个日历日 · 日均 {{ report.summary.average_daily_attempts }} 次作答</span></dd></div>
-        <div><dt>作答正确率</dt><dd><strong>{{ formatRate(report.summary.accuracy) }}</strong><span>{{ report.summary.correct }} 次正确 / {{ report.summary.attempts }} 次正式作答 · 每日题 {{ report.summary.daily_attempts }} 次、复习 {{ report.summary.review_attempts }} 次</span></dd></div>
-        <div><dt>已完成复习按期率</dt><dd><strong>{{ formatRate(report.summary.completed_review_on_time_rate) }}</strong><span>{{ report.summary.on_time_reviews }} 次按期 / {{ report.summary.review_attempts }} 次已完成复习；其中逾期 {{ report.summary.late_reviews }} 次</span></dd></div>
+      <p class="report-caption">{{ report.start_date }} 至 {{ report.end_date }} · 本人全部领域</p>
+      <p v-if="report.summary.attempts" class="overview" role="status">
+        这 {{ report.calendar_days }} 天里，你有 <strong>{{ report.summary.active_days }}</strong> 天进行了学习，共完成
+        <strong>{{ report.summary.attempts }}</strong> 次练习，其中 <strong>{{ report.summary.correct }}</strong> 次回答正确。
+      </p>
+      <div v-else class="no-data">
+        <h2>这段时间没有作答记录</h2>
+        <p class="muted">可以换一个日期范围，或先完成今天的练习。</p>
+        <button class="secondary-button" @click="emit('navigate', 'practice')">去做每日练习</button>
+      </div>
+      <LearningTrend v-if="report.summary.attempts" :days="report.daily" />
+      <dl class="metrics">
+        <div>
+          <dt>学习频率</dt>
+          <dd><strong>{{ rate(report.summary.learning_frequency) }}</strong><span>学习 {{ report.summary.active_days }} 天 / 共 {{ report.calendar_days }} 天，日均 {{ report.summary.average_daily_attempts }} 次练习</span></dd>
+        </div>
+        <div>
+          <dt>作答正确率</dt>
+          <dd><strong>{{ rate(report.summary.accuracy) }}</strong><span>正确 {{ report.summary.correct }} 次 / 共作答 {{ report.summary.attempts }} 次</span></dd>
+        </div>
+        <div>
+          <dt>已完成复习按期率</dt>
+          <dd><strong>{{ rate(report.summary.completed_review_on_time_rate) }}</strong><span>按期 {{ report.summary.on_time_reviews }} 次 / 已完成 {{ report.summary.review_attempts }} 次复习，逾期 {{ report.summary.late_reviews }} 次</span></dd>
+        </div>
       </dl>
-      <section v-if="report.summary.attempts" class="summary-section"><h2>每天的作答量</h2><div class="bar-scroll"><div class="daily-bars" role="img" :aria-label="`${report.calendar_days} 天的作答量趋势，具体数字见下方逐日明细`"><div v-for="day in report.daily" :key="day.date" class="bar-column" :title="`${day.date}：${day.attempts} 次作答`"><span :style="{ height: `${day.attempts ? Math.max(3, day.attempts / maxAttempts * 100) : 0}%` }"></span></div></div></div><div class="axis"><span>{{ report.start_date }}</span><span>{{ report.end_date }}</span></div></section>
-      <section v-if="report.summary.attempts" class="summary-section"><h2>按练习类型核对</h2><div class="table-scroll"><table><thead><tr><th>类型</th><th>作答次数</th><th>正确次数</th><th>正确率</th></tr></thead><tbody><tr v-for="item in report.by_source" :key="item.source"><th>{{ item.source === 'daily' ? '每日练习' : '个人复习' }}</th><td>{{ item.attempts }}</td><td>{{ item.correct }}</td><td>{{ formatRate(item.accuracy) }}</td></tr></tbody></table></div></section>
-      <section v-if="report.by_domain.length" class="summary-section"><h2>按学习领域核对</h2><div class="table-scroll"><table><thead><tr><th>领域</th><th>学习天数</th><th>作答次数</th><th>正确率</th><th>复习按期 / 已完成</th></tr></thead><tbody><tr v-for="item in report.by_domain" :key="item.domain_code"><th>{{ domainName(item.domain_code) }}</th><td>{{ item.active_days }}</td><td>{{ item.attempts }}</td><td>{{ formatRate(item.accuracy) }}</td><td>{{ item.on_time_reviews }} / {{ item.review_attempts }}</td></tr></tbody></table></div><p class="snapshot">同一天学习多个领域，整体学习天数只计 1 天，不能直接相加各领域天数。</p></section>
-      <details class="summary-details"><summary>逐日明细（包含没有作答的日期）</summary><div class="table-scroll daily-table"><table><thead><tr><th>日期</th><th>每日题 / 复习</th><th>正确 / 作答</th><th>按期 / 逾期复习</th></tr></thead><tbody><tr v-for="day in report.daily" :key="day.date"><th>{{ day.date }}</th><td>{{ day.daily_attempts }} / {{ day.review_attempts }}</td><td>{{ day.correct }} / {{ day.attempts }}</td><td>{{ day.on_time_reviews }} / {{ day.late_reviews }}</td></tr></tbody></table></div></details>
-      <p class="snapshot">统计截止 {{ snapshotTime }}（{{ report.timezone }}）<span v-if="report.includes_today">；今天尚未结束，数据会继续变化。</span></p>
+
+      <details v-if="report.summary.attempts">
+        <summary>按知识领域</summary>
+        <table>
+          <thead><tr><th>领域</th><th>学习天数</th><th>作答次数</th><th>正确率</th><th>按期 / 已复习</th></tr></thead>
+          <tbody><tr v-for="item in report.by_domain" :key="item.domain_code">
+            <th>{{ domainName(item.domain_code) }}</th><td>{{ item.active_days }}</td><td>{{ item.attempts }}</td>
+            <td>{{ rate(item.accuracy) }}</td><td>{{ item.on_time_reviews }} / {{ item.review_attempts }}</td>
+          </tr></tbody>
+        </table>
+        <p class="muted">同一天学习多个领域，整体学习天数只计 1 天。</p>
+      </details>
+      <details v-if="report.summary.attempts">
+        <summary>按练习类型</summary>
+        <table>
+          <thead><tr><th>类型</th><th>作答次数</th><th>正确次数</th><th>正确率</th></tr></thead>
+          <tbody><tr v-for="item in report.by_source" :key="item.source">
+            <th>{{ item.source === 'daily' ? '每日练习' : '个人复习' }}</th><td>{{ item.attempts }}</td>
+            <td>{{ item.correct }}</td><td>{{ rate(item.accuracy) }}</td>
+          </tr></tbody>
+        </table>
+      </details>
+      <details>
+        <summary>逐日明细</summary>
+        <div class="daily-table" tabindex="0" role="region" aria-label="逐日作答明细">
+          <table>
+            <thead><tr><th>日期</th><th>每日 / 复习</th><th>正确 / 作答</th><th>按期 / 逾期复习</th></tr></thead>
+            <tbody><tr v-for="day in report.daily" :key="day.date">
+              <th>{{ day.date }}</th><td>{{ day.daily_attempts }} / {{ day.review_attempts }}</td>
+              <td>{{ day.correct }} / {{ day.attempts }}</td><td>{{ day.on_time_reviews }} / {{ day.late_reviews }}</td>
+            </tr></tbody>
+          </table>
+        </div>
+      </details>
     </template>
-    <details class="summary-details"><summary>这些数字怎么算？</summary><ul><li>日期按作答入库时记录的本地日期筛选，首尾日期均包含；每次最多 366 天、10,000 条作答。</li><li>有至少一次正式作答的日期算一个学习日。学习频率的分母是所选全部日历天数，包含休息日；不统计登录次数或学习时长。</li><li>当前仅统计已判分的单选题。一次正式提交计一次，提交重试不重复计数；复习同一题的多次合法作答分别计数，不按题目去重，也不按领域正确率取平均。</li><li>复习按期率仅针对所选日期内已经完成的个人复习。实际作答日期不晚于当次原定复习日算按期；原定日期可以在范围外。未作答的计划、每日题、当前计划的新到期日均不参与该比例。</li><li>正确率或复习按期率分母为零时显示“暂无数据”；百分比保留最多两位小数。历史作答使用原成绩和版本，发布新版本不会重新判分。</li><li>页面每次查询按一个一致性快照核对记录，不自动刷新。新的提交需要重新查看汇总；修改筛选后，结果区标题仍标明上一次已查询的范围。</li></ul></details>
+    <details>
+      <summary>指标计算与数据核对</summary>
+      <ul>
+        <li>按作答时的本地日期统计，包含首尾两天，最多 366 天、10,000 条作答。有正式作答的日期计为学习日，学习频率按全部日历天数计算。</li>
+        <li>每次单选题正式作答计一次，重试不重复计数。正确率按总正确次数除以总作答次数计算，使用当时的成绩与题目版本。</li>
+        <li>按期率只计算所选期间内已完成的个人复习。作答日不晚于原定复习日即为按期，原定日期可在范围外。未完成的计划和每日题不参与计算。</li>
+        <li>分母为零时显示“暂无数据”。趋势中每 7 天从所选起始日算起，按月时使用自然月，首尾只统计范围内的日期。</li>
+        <li v-if="report">已核对导出数据与数据库，并用同一时点的原始记录重新计算汇总，两项核对均通过。</li>
+      </ul>
+    </details>
+    <p v-if="report" class="snapshot">统计截止 {{ snapshotTime }}（{{ report.timezone }}）<span v-if="report.includes_today">，今天尚未结束。</span>新作答需重新查询。</p>
   </div>
 </template>
 
-<style scoped src="./practice.css"></style>
 <style scoped>
-.snapshot, .axis { font-size: 12px; color: var(--muted); line-height: 1.8; }
-.summary-filters { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; margin-bottom: 22px; }
-.summary-filters label { display: grid; gap: 8px; font-size: 12px; flex: 1; min-width: 160px; }
-.summary-filters input { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 9px; padding: 10px; background: white; color: inherit; }
-.report-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 13px; }
-.verified { color: var(--accent); }
-.report-overview { font-size: 17px; line-height: 1.75; margin: 14px 0 18px; max-width: 760px; }
-.report-overview strong { color: var(--accent); }
-.metric-list { margin: 0; border-top: 1px solid var(--line); }
-.metric-list > div { display: grid; grid-template-columns: minmax(160px, 25%) 1fr; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
-.metric-list dt { font-size: 13px; font-weight: 600; }
-.metric-list dd { margin: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; }
-.metric-list strong { font-size: 20px; color: var(--accent); }
-.metric-list span { font-size: 12px; color: var(--muted); line-height: 1.7; }
-.summary-section { margin-top: 30px; }
-.summary-section h2 { font-size: 15px; font-weight: 500; margin: 0 0 16px; }
-.bar-scroll, .table-scroll { overflow-x: auto; }
-.daily-bars { display: flex; gap: 3px; height: 100px; align-items: end; border-bottom: 1px solid var(--line); }
-.bar-column { height: 100%; min-width: 5px; flex: 1; display: flex; align-items: end; }
-.bar-column span { width: 100%; background: #8da68d; border-radius: 3px 3px 0 0; }
-.axis { display: flex; justify-content: space-between; margin-top: 6px; }
-table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 1.8; }
-th, td { text-align: left; font-weight: 400; padding: 12px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-thead th { color: var(--muted); }
-.summary-details { border-top: 1px solid var(--line); margin-top: 25px; padding-top: 18px; font-size: 13px; line-height: 1.9; }
-.summary-details summary { cursor: pointer; color: var(--accent); }
-.summary-details ul { padding-left: 20px; color: var(--muted); }
-.summary-details li + li { margin-top: 10px; }
-.daily-table { max-height: 380px; margin-top: 14px; }
-@media (max-width: 650px) { .metric-list > div { grid-template-columns: 1fr; gap: 2px; } }
+.summary-panel { max-width: 960px; }
+.range-buttons { display: flex; gap: 20px; margin-top: 16px; align-items: center; border-bottom: 1px solid var(--line); }
+.range-buttons button { min-height: var(--tap); color: var(--muted); font-size: var(--label); }
+.range-buttons button[aria-pressed] { padding-inline: 4px; border-bottom: 2px solid transparent; }
+.range-buttons button:is(:hover, [aria-pressed=true]) { color: var(--accent); }
+.range-buttons button[aria-pressed=true] { border-color: var(--accent); font-weight: 600; }
+.range-buttons .icon-button { margin-left: auto; }
+.summary-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-block: 16px; }
+.summary-filters label { display: grid; gap: 6px; font-size: var(--label); min-width: 0; }
+.report-caption, .snapshot { font-size: var(--small); color: var(--muted); margin-top: 20px; }
+.overview { margin-top: 8px; font-size: var(--heading); line-height: 1.8; }
+.overview strong { font-weight: 600; }
+.no-data { display: grid; gap: 12px; justify-items: start; margin-top: 20px; }
+.metrics { margin: 24px 0; border-top: 1px solid var(--line); font-size: var(--label); }
+.metrics > div { display: grid; grid-template-columns: 11em 1fr; border-bottom: 1px solid var(--line); padding: 12px 0; align-items: baseline; }
+.metrics dd { display: grid; grid-template-columns: 7em 1fr; align-items: baseline; }
+.metrics strong { font-weight: 600; font-size: var(--heading); }
+.metrics span { color: var(--muted); }
+details { padding-block: 4px; border-bottom: 1px solid var(--line); }
+details[open] { padding-bottom: 16px; }
+details ul { padding-left: 20px; font-size: var(--label); color: var(--muted); }
+details li + li { margin-top: 8px; }
+table { width: 100%; border-collapse: collapse; font-size: var(--label); }
+th, td { text-align: right; font-weight: 400; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+tr th:first-child { text-align: left; padding-left: 0; }
+thead th { color: var(--muted); background: var(--sidebar); }
+.daily-table { max-height: 360px; overflow: auto; }
+.daily-table thead { position: sticky; top: 0; }
+.daily-table tbody th { white-space: nowrap; }
+details p { margin-top: 12px; }
+@media (max-width: 700px) {
+  .metrics > div { grid-template-columns: 1fr auto; gap: 4px; }
+  .metrics dd { display: contents; }
+  .metrics span { grid-column: 1 / -1; font-size: var(--small); }
+  .range-buttons { gap: 4px; justify-content: space-between; }
+  .range-buttons .icon-button { margin-left: 0; }
+  .summary-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .summary-filters input { padding-inline: 6px; width: 100%; }
+  .overview { font-size: var(--body); }
+  th, td { padding: 10px 3px; }
+}
 </style>
