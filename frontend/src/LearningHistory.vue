@@ -12,7 +12,6 @@ const items = ref<Item[]>([])
 const cursor = ref<number | null>(null)
 const selectedId = ref(Number(new URLSearchParams(location.hash.slice(1)).get('attempt')) || 0)
 const detail = ref<Detail | null>(null)
-const answer = ref('')
 const source = ref('all')
 const start = ref('')
 const end = ref('')
@@ -37,7 +36,6 @@ async function load(more = false) {
       const data = await api<Detail>(`/history/${selectedId.value}`)
       if (version !== loadVersion) return
       detail.value = data
-      answer.value = data.result?.answer ?? ''
     } else {
       if (!more) appliedFilters = { source: source.value, start: start.value, end: end.value }
       const params = new URLSearchParams({ domain_code: props.domainCode, source: appliedFilters.source })
@@ -68,7 +66,7 @@ onBeforeUnmount(() => { ++loadVersion })
     <template v-if="detail && !loading">
       <div class="question-meta"><span>{{ detail.result?.check_in_date }} · {{ detail.source === 'daily' ? '每日练习' : '个人复习' }}</span><span>题目版本 {{ detail.version }}</span></div>
       <p class="practice-message"><span v-if="detail.scheduled_due_date">原定复习日期：{{ detail.scheduled_due_date }} · </span>当前计划：{{ detail.current_due_date ?? '暂无' }}</p>
-      <PracticeQuestion v-model="answer" :question="detail" historical />
+      <PracticeQuestion :day="detail.result?.check_in_date ?? ''" :question="detail" historical />
     </template>
     <template v-else-if="!selectedId">
       <p v-if="!loading && !error && !items.length" class="empty-review">当前领域和筛选范围内没有正式作答。可调整类型或日期，也可以先完成每日练习。</p>

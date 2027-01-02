@@ -1,8 +1,16 @@
-import { shallowRef } from 'vue'
+import { shallowRef, watch } from 'vue'
 
 export type Account = { username: string; timezone: string; csrf_token: string; is_admin: boolean }
 export const account = shallowRef<Account | null>(null)
 export const sessionNotice = shallowRef('')
+
+// 仅在当前页面的同一登录会话中复用。登出、失效或重新登录时立即丢弃。
+export const answerDrafts = new Map<string, { answer: string; pendingKey?: string }>()
+watch(account, (_next, previous) => {
+  answerDrafts.clear()
+  // 主动退出或失效后，新会话不应继承旧账号的详情定位。
+  if (previous) history.replaceState(null, '', location.pathname + location.search)
+}, { flush: 'sync' })
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message) }
@@ -23,8 +31,11 @@ async function request(path: string, options: RequestInit, timeout: number): Pro
     account.value = null
   }
   if (!response.ok) {
-    const data = await response.json()
-    throw new ApiError(typeof data?.detail === 'string' ? data.detail : '请求未通过校验，请检查填写内容。', response.status)
+    // 代理可能返回非 JSON 错误页，不能因此丢失已经明确的 HTTP 状态。
+    const data = await response.json().catch(() => null)
+    const fallback = response.status === 409 ? '数据已变化，请重新加载。'
+      : response.status >= 500 ? '服务暂时不可用，请稍后重试。' : '请求未通过校验，请检查后重试。'
+    throw new ApiError(typeof data?.detail === 'string' ? data.detail : fallback, response.status)
   }
   return response
 }
