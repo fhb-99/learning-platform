@@ -89,7 +89,3 @@
 .record-list li { border-top: 1px solid var(--line); padding: 17px 0 22px; }
 .record-list h2 { font-size: 16px; font-weight: 500; line-height: 1.8; overflow-wrap: anywhere; }
 .record-list p, .empty-review { font-size: 13px; color: var(--muted); line-height: 1.9; }
-.empty-review { padding: 18px 0; }
-.history-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 20px 0; }
-.history-filters label { display: grid; gap: 8px; font-size: 12px; color: var(--muted); min-width: 0; }
-.history-filters input { font: inherit; color: inherit; border: 1px solid #dfe5d9; border-radius: 12px; padding: 11px; background: #fbfcf9; min-width: 0; max-width: 100%; }
