@@ -40,7 +40,7 @@ const connectionError = ref('')
 const domains = ref<Domain[]>([])
 const domain = ref(initial.get('domain') ?? '')
 const scoped = computed(() => !['export', 'summary'].includes(view.value))
-const needsTrack = computed(() => view.value === 'practice')
+const needsTrack = computed(() => view.value === 'practice' || view.value === 'admin')
 const tracks = ref<Track[]>([])
 const track = ref(0)
 const trackError = ref('')
@@ -236,8 +236,8 @@ onBeforeUnmount(() => { ++trackRequest })
         <LearningHistory v-else-if="view === 'history'" :key="domain" :domain-code="domain" @navigate="navigate" />
         <LearningSummary v-else-if="view === 'summary'" :domains="domains" @navigate="navigate" />
         <LearningExport v-else-if="view === 'export'" @busy="busy = $event" />
-        <QuestionAdmin v-else-if="view === 'admin' && account?.is_admin" :key="domain"
-          :domain-code="domain" @busy="busy = $event" />
+        <QuestionAdmin v-else-if="view === 'admin' && account?.is_admin" :key="domain + ':' + track"
+          :domain-code="domain" :track-id="track" @busy="busy = $event" />
       </template>
     </main>
 
