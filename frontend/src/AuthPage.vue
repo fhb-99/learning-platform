@@ -1,102 +1,130 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { account, api, errorMessage, sessionNotice, type Account } from './session'
+import { computed, nextTick, ref, watch } from 'vue'
+import { account, api, ApiError, errorMessage, sessionNotice, type Account } from './session'
+import UiIcon from './UiIcon.vue'
 
-const mode = ref<'login' | 'register'>('login')
+const registering = ref(false)
 const username = ref('')
-const password = ref('')
-const confirmation = ref('')
+const secrets = ref({ password: '', confirmation: '' })
+const visible = ref({ password: false, confirmation: false })
+const passwordFields = computed(() => registering.value ? ['password', 'confirmation'] as const : ['password'] as const)
 const busy = ref(false)
 const error = ref('')
+const field = ref('')
+const submitButton = ref<HTMLButtonElement>()
+const passwordLabel = (key: string) => key === 'password' ? '密码' : '确认密码'
+watch(registering, () => { document.title = (registering.value ? '创建账号' : '登录') + ' · 知识练习' }, { immediate: true })
 
-function switchMode() {
-  mode.value = mode.value === 'login' ? 'register' : 'login'
-  password.value = ''
-  confirmation.value = ''
+function clearError() {
+  field.value = ''
   error.value = ''
+}
+function switchMode() {
+  registering.value = !registering.value
+  secrets.value = { password: '', confirmation: '' }
+  visible.value = { password: false, confirmation: false }
+  clearError()
   sessionNotice.value = ''
+  nextTick(() => document.getElementById('auth-username')?.focus())
+}
+
+function showError(message: string, key = '') {
+  error.value = message
+  field.value = key
+  nextTick(() => {
+    const target = key ? document.getElementById('auth-' + key) : submitButton.value
+    target?.focus()
+  })
 }
 
 async function authenticate() {
   if (busy.value) return
-  error.value = ''
-  if (mode.value === 'register' && password.value !== confirmation.value) {
-    error.value = '两次输入的密码不一致，请重新确认。'
-    return
+  clearError()
+  if (!/^[a-z][a-z0-9_]{2,31}$/.test(username.value)) {
+    return showError('用户名需为 3–32 位，以小写字母开头，只能包含小写字母、数字和下划线。', 'username')
   }
+  const { password, confirmation } = secrets.value
+  if (Array.from(password).length < 10 || Array.from(password).length > 128) {
+    return showError('请输入 10–128 个字符的密码。', 'password')
+  }
+  if (registering.value && password !== confirmation) return showError('两次输入的密码不一致，请重新确认。', 'confirmation')
   busy.value = true
   try {
-    const user = await api<Account>(`/auth/${mode.value}`, {
-      method: 'POST', body: JSON.stringify({ username: username.value.trim(), password: password.value }),
+    const mode = registering.value ? 'register' : 'login'
+    const user = await api<Account>('/auth/' + mode, {
+      method: 'POST', body: JSON.stringify({ username: username.value, password }),
     })
-    password.value = ''
-    confirmation.value = ''
+    secrets.value = { password: '', confirmation: '' }
     sessionNotice.value = ''
     account.value = user
-  } catch (cause) { error.value = errorMessage(cause) }
-  finally { busy.value = false }
+  } catch (cause) {
+    const duplicate = registering.value && cause instanceof ApiError && cause.status === 409
+    showError(errorMessage(cause), duplicate ? 'username' : '')
+  } finally { busy.value = false }
 }
 </script>
 
 <template>
-  <div class="auth-page">
-    <header class="auth-brand brand">
-      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h5a4 4 0 0 1 3 2 4 4 0 0 1 3-2h5v14h-5a4 4 0 0 0-3 1 4 4 0 0 0-3-1H4z M12 7v13" /></svg></span>
-      <span>知识练习<small>学习与复习空间</small></span>
-    </header>
-    <main class="auth-content">
-      <div class="auth-intro" aria-hidden="true">
-        <h2>每天一道题，<br />按时复习所学内容。</h2>
-        <p>选择知识领域与学习方向，提交每日练习；<br />在到期时复习，并随时查看自己的学习记录。</p>
+  <main class="auth-page">
+    <div class="brand"><UiIcon name="book" />知识练习</div>
+    <h1>{{ registering ? '创建账号' : '登录' }}</h1>
+    <p v-if="sessionNotice" class="auth-notice" role="status">{{ sessionNotice }}</p>
+    <form :key="String(registering)" class="auth-form" :aria-busy="busy" novalidate @submit.prevent="authenticate" @input="clearError">
+      <div>
+        <label for="auth-username">用户名</label>
+        <input id="auth-username" v-model="username" name="username" autocomplete="username" autocapitalize="none"
+          :spellcheck="false" required pattern="[a-z][a-z0-9_]{2,31}" minlength="3" maxlength="32" :disabled="busy"
+          :aria-invalid="field === 'username'" :aria-describedby="field === 'username' ? 'auth-error' : registering ? 'username-help' : undefined"
+          placeholder="输入用户名" />
+        <p v-if="field === 'username'" id="auth-error" class="error" role="alert">{{ error }}</p>
+        <p v-else-if="registering" id="username-help" class="hint">3–32 位小写字母、数字或下划线，以字母开头。</p>
       </div>
-      <section class="auth-card" :aria-label="mode === 'login' ? '登录' : '注册'">
-        <div class="auth-heading"><h1>{{ mode === 'login' ? '登录' : '创建账号' }}</h1><p>{{ mode === 'login' ? '登录后查看每日题、到期复习与学习记录。' : '创建账号后即可选择领域并开始每日练习。' }}</p></div>
-        <p v-if="sessionNotice" class="auth-notice" role="status">{{ sessionNotice }}</p>
-        <form :key="mode" class="auth-form" :aria-busy="busy" @submit.prevent="authenticate">
-          <label for="auth-username">用户名</label>
-          <input id="auth-username" v-model="username" autocomplete="username" autocapitalize="none" :spellcheck="false" required pattern="[a-z][a-z0-9_]{2,31}" minlength="3" maxlength="32" :disabled="busy" :aria-describedby="mode === 'register' ? 'username-help' : undefined" placeholder="输入用户名" />
-          <small v-if="mode === 'register'" id="username-help">3–32 位小写字母、数字或下划线，以字母开头。</small>
-          <label for="auth-password">密码</label>
-          <input id="auth-password" v-model="password" type="password" :autocomplete="mode === 'register' ? 'new-password' : 'current-password'" required minlength="10" maxlength="128" :disabled="busy" :aria-describedby="mode === 'register' ? 'password-help' : undefined" placeholder="输入密码" />
-          <small v-if="mode === 'register'" id="password-help">密码长度为 10–128 个字符。</small>
-          <template v-if="mode === 'register'">
-            <label for="auth-confirmation">确认密码</label>
-            <input id="auth-confirmation" v-model="confirmation" type="password" autocomplete="new-password" required minlength="10" maxlength="128" :disabled="busy" placeholder="再次输入密码" />
-          </template>
-          <p v-if="error" class="auth-error" role="alert">{{ error }}</p>
-          <button class="auth-submit" type="submit" :disabled="busy">{{ busy ? '请稍候…' : mode === 'login' ? '登录' : '创建账号' }}<span v-if="!busy" aria-hidden="true">→</span></button>
-        </form>
-        <p class="auth-switch">{{ mode === 'login' ? '还没有账号？' : '已有账号？' }}<button :disabled="busy" @click="switchMode">{{ mode === 'login' ? '注册账号' : '返回登录' }}</button></p>
-      </section>
-    </main>
-    <footer class="auth-footer">知识练习与复习系统</footer>
-  </div>
+      <div v-for="key in passwordFields" :key="key">
+        <label :for="'auth-' + key">{{ passwordLabel(key) }}</label>
+        <div class="password-field">
+          <input :id="'auth-' + key" v-model="secrets[key]" :name="key" :type="visible[key] ? 'text' : 'password'"
+            :autocomplete="registering ? 'new-password' : 'current-password'" autocapitalize="none" :spellcheck="false"
+            required minlength="10" :disabled="busy" :aria-invalid="field === key"
+            :aria-describedby="field === key ? 'auth-error' : registering && key === 'password' ? 'password-help' : undefined"
+            :placeholder="key === 'password' ? '输入密码' : '再次输入密码'" />
+          <button type="button" class="icon-button" :aria-label="(visible[key] ? '隐藏' : '显示') + passwordLabel(key)"
+            :aria-controls="'auth-' + key" :disabled="busy" @click="visible[key] = !visible[key]">
+            <UiIcon :name="visible[key] ? 'hide' : 'show'" />
+          </button>
+        </div>
+        <p v-if="field === key" id="auth-error" class="error" role="alert">{{ error }}</p>
+        <p v-else-if="registering && key === 'password'" id="password-help" class="hint">密码长度为 10–128 个字符。</p>
+      </div>
+      <p v-if="error && !field" id="auth-error" class="error" role="alert">{{ error }}</p>
+      <button ref="submitButton" class="primary-button" :disabled="busy" :aria-describedby="error && !field ? 'auth-error' : undefined">
+        {{ registering ? busy ? '正在创建…' : '创建账号' : busy ? '正在登录…' : '登录' }}
+      </button>
+    </form>
+    <p class="auth-switch">{{ registering ? '已有账号？' : '还没有账号？' }}
+      <button class="text-button" :disabled="busy" @click="switchMode">{{ registering ? '返回登录' : '注册账号' }}</button>
+    </p>
+  </main>
 </template>
 
 <style scoped>
-.auth-page { min-height: 100dvh; display: flex; flex-direction: column; max-width: 1320px; margin: auto; padding: 38px 56px 24px; }
-.auth-brand { padding: 0; }
-.auth-content { flex: 1; display: grid; grid-template-columns: 1fr 420px; align-items: center; gap: 72px; width: 100%; max-width: 1000px; margin: 40px auto; }
-.auth-intro h2 { font-size: clamp(27px, 3vw, 36px); line-height: 1.5; font-weight: 550; margin: 0 0 20px; }
-.auth-intro p { color: var(--muted); font-size: 14px; line-height: 2; }
-.auth-card { padding: 34px 38px 28px; border: 1px solid var(--line); border-radius: 16px; background: #fefefd; }
-.auth-heading h1 { font-size: 27px; }
-.auth-heading p { color: var(--muted); font-size: 13px; line-height: 1.8; margin: 12px 0 0; }
-.auth-form { display: flex; flex-direction: column; margin-top: 24px; }
-.auth-form label { font-size: 13px; margin: 18px 0 10px; }
-.auth-form label:first-child { margin-top: 0; }
-.auth-form input { width: 100%; min-width: 0; font: inherit; font-size: 14px; color: inherit; border: 1px solid #dfe5d9; border-radius: 12px; background: #fbfcf9; padding: 14px; }
-.auth-form input::placeholder { color: #8a948d; font-size: 13px; }
-.auth-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.auth-form small { color: var(--muted); font-size: 11px; line-height: 1.8; margin-top: 7px; }
-.auth-submit { display: flex; justify-content: space-between; align-items: center; border: 0; border-radius: 12px; padding: 14px 18px; background: #526f57; color: white; font-size: 14px; margin-top: 28px; }
-.auth-submit:hover:not(:disabled) { background: #435f48; }
-.auth-switch { text-align: center; color: var(--muted); font-size: 12px; margin: 24px 0 0; }
-.auth-switch button { background: transparent; border: 0; color: var(--accent); padding: 8px; font-size: 12px; }
-.auth-error, .auth-notice { font-size: 12px; line-height: 1.8; border-radius: 10px; padding: 12px 14px; margin: 18px 0 0; }
-.auth-error { color: #89533a; background: #fbf1eb; }
-.auth-notice { color: var(--accent); background: #eef3e9; }
-.auth-footer { color: var(--muted); font-size: 11px; text-align: center; }
-@media (max-width: 900px) { .auth-page { padding: 28px 32px 22px; } .auth-content { gap: 36px; grid-template-columns: 1fr 400px; } .auth-card { padding: 32px; } }
-@media (max-width: 700px) { .auth-page { padding: 24px 20px; } .auth-intro { display: none; } .auth-content { display: block; max-width: 420px; margin: 40px auto; } .auth-card { padding: 30px 26px; border-radius: 22px; } .auth-brand small { display: block; } }
+.auth-page { width: min(380px, 100% - 40px); margin-inline: auto; padding: max(48px, 14svh) 0 calc(32px + env(safe-area-inset-bottom)); }
+.brand { margin-bottom: 36px; }
+.auth-notice { margin-top: 16px; color: var(--error); font-size: var(--label); }
+.auth-form { display: grid; gap: 20px; margin-top: 24px; }
+.auth-form label { display: block; margin: 0 0 6px; font-size: var(--control-text); font-weight: 500; }
+.auth-form input { width: 100%; height: 48px; }
+.auth-form input:focus { border-color: var(--accent); }
+.password-field { position: relative; }
+.password-field input { padding-right: 52px; }
+.password-field button { position: absolute; right: 2px; top: 2px; }
+.password-field button:focus-visible { outline-offset: -4px; }
+.hint { color: var(--muted); font-size: var(--small); margin-top: 6px; }
+.auth-form > div .error { margin-top: 6px; }
+.auth-form .primary-button { min-height: 48px; margin-top: 4px; }
+.auth-switch { text-align: center; color: var(--muted); font-size: var(--label); margin-top: 12px; }
+@media (max-width: 700px), (max-height: 720px) {
+  .auth-page { padding-top: calc(32px + env(safe-area-inset-top)); }
+  .brand { margin-bottom: 24px; }
+  .auth-form { gap: 16px; margin-top: 20px; }
+}
 </style>
